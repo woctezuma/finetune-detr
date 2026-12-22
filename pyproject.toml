@@ -22,7 +22,7 @@ train = [
     "matplotlib==3.9.2",
     "pandas==2.2.3",
     "tensorboard==2.18.0",
-    "torch==2.5.1",
+    "torch==2.13.0",
     "torchvision==0.20.1",
     "tqdm==4.67.1",
 ]
