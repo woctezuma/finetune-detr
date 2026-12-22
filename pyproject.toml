@@ -30,7 +30,7 @@ detectron2 = [
     "black==26.10.1",
     "cloudpickle==3.1.0",
     "fvcore==0.1.5.post20221221",
-    "hydra-core==1.3.2",
+    "hydra-core==1.3.8",
     "iopath==0.1.9",
     "omegaconf==2.3.0",
     "opencv-python-headless==4.9.0.80",
