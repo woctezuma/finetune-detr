@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38
+        with:
+          python-version: "3.11"
+      - name: Install Python packaging tools
+        run: python -m pip install pip==24.3.1 setuptools==75.6.0 wheel==0.45.1
+      - name: Install CPU PyTorch
+        run: python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.5.1+cpu torchvision==0.20.1+cpu
+      - name: Install project
+        run: python -m pip install -e '.[train]'
+      - name: Bootstrap pinned DETR
+        run: python -m finetune_detr bootstrap --workspace .cache --source detr
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -t . -v
+      - name: Run one-step training and evaluation smoke test
+        env:
+          DETR_RUN_TRAINING_SMOKE: "1"
+          DETR_TEST_SOURCE: ".cache/detr"
+        run: python -m unittest tests.test_training_smoke -v

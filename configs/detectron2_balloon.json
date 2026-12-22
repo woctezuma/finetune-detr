@@ -1,0 +1,15 @@
+{
+  "coco_path": "../data/custom",
+  "output_dir": "../outputs/detectron2",
+  "detr_source": "../.cache/detr-upstream",
+  "weights": "../.cache/converted_model.pth",
+  "num_classes": 1,
+  "config_file": "d2/configs/detr_256_6_6_torchvision.yaml",
+  "max_iter": 300,
+  "batch_size": 2,
+  "base_lr": 0.00025,
+  "num_workers": 2,
+  "device": "cuda",
+  "seed": 42,
+  "resume": false
+}

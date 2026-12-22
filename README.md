@@ -1,157 +1,231 @@
 # Finetune DETR
 
-The goal of this [Google Colab](https://colab.research.google.com/) notebook is to fine-tune Facebook's DETR (DEtection TRansformer).
+Fine-tune Facebook's [DETR](https://github.com/facebookresearch/detr) on a custom COCO dataset, either directly or through the Detectron2 wrapper.
 
 <img alt="With pre-trained DETR" src="https://github.com/woctezuma/finetune-detr/wiki/img/pretrained_detr.jpg" width="375"> -> <img alt="With finetuned DETR" src="https://github.com/woctezuma/finetune-detr/wiki/img/finetuned_detr.jpg" width="375">
 
-From left to right: results obtained with pre-trained DETR, and after fine-tuning on the `balloon` dataset.
+The example uses the tiny [balloon dataset](https://github.com/matterport/Mask_RCNN/tree/master/samples/balloon): 61 training images and 13 validation images.
 
-## Usage
+## Reproducible inputs
 
--   Acquire a dataset, e.g. the the `balloon` dataset,
--   Convert the dataset to the COCO format,
--   Run [`finetune_detr.ipynb`][finetune_detr-notebook] to fine-tune DETR on this dataset.
-[![Open In Colab][colab-badge]][finetune_detr-notebook]
--   Alternatively, run [`finetune_detectron2.ipynb`][finetune_detectron2-notebook] to rely on the detectron2 wrapper.
-[![Open In Colab][colab-badge]][finetune_detectron2-notebook]
+Direct Python dependencies are pinned in `pyproject.toml`. External source trees are checked out at full commit hashes by the `bootstrap` command:
 
-NB: Fine-tuning is recommended if your dataset has [less than 10k images](https://github.com/facebookresearch/detr/issues/9#issuecomment-635357693).
-Otherwise, training from scratch would be an option.
+| Source | Revision |
+| --- | --- |
+| [woctezuma/detr](https://github.com/woctezuma/detr/commit/e891373a8cab93d3719afb0acff28de94c6dc6a3) | `e891373a8cab93d3719afb0acff28de94c6dc6a3` |
+| [facebookresearch/detr](https://github.com/facebookresearch/detr/commit/3af9fa878e73b6894ce3596450a8d9b89d918ca9) | `3af9fa878e73b6894ce3596450a8d9b89d918ca9` |
+| [facebookresearch/detectron2](https://github.com/facebookresearch/detectron2/commit/d4a5f28e01b2babbaba9f90198fb95f5c661cccd) | `d4a5f28e01b2babbaba9f90198fb95f5c661cccd` |
 
-## Data
+The pretrained DETR checkpoint URL includes its hash prefix and is downloaded with hash checking enabled. Existing source checkouts are reused only when their `HEAD` matches the required revision.
 
-DETR will be fine-tuned on a tiny dataset: the [`balloon` dataset](https://github.com/matterport/Mask_RCNN/tree/master/samples/balloon).
-We refer to it as the `custom` dataset.
+## Installation
 
-There are 61 images in the training set, and 13 images in the validation set.
+Use Python 3.11 or 3.12 and Git. Create and activate a virtual environment, then install the packaging tools:
 
-We expect the directory structure to be the following:
-```
-path/to/coco/
-├ annotations/  # JSON annotations
-│  ├ annotations/custom_train.json
-│  └ annotations/custom_val.json
-├ train2017/    # training images
-└ val2017/      # validation images
+```bash
+python -m pip install pip==24.3.1 setuptools==75.6.0 wheel==0.45.1
 ```
 
-NB: if you are confused about the number of classes, check [this Github issue](https://github.com/facebookresearch/detr/issues/108#issuecomment-650269223).
+For a GPU PyTorch installation:
+
+```bash
+python -m pip install -e '.[train]'
+```
+
+For CPU-only PyTorch on Linux:
+
+```bash
+python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.5.1+cpu torchvision==0.20.1+cpu
+python -m pip install -e '.[train]'
+```
+
+## DETR quickstart
+
+Run these commands from the repository root.
+
+### 1. Check out the pinned source
+
+```bash
+python -m finetune_detr bootstrap --workspace .cache --source detr
+```
+
+### 2. Prepare and validate the dataset
+
+The VIA input directory must have this structure:
+
+```text
+data/balloon/
+├ train/
+│  ├ via_region_data.json
+│  └ images...
+└ val/
+   ├ via_region_data.json
+   └ images...
+```
+
+Convert it to COCO format and validate the result:
+
+```bash
+python -m finetune_detr convert \
+  --input-dir data/balloon \
+  --output-dir data/custom \
+  --categories balloon \
+  --first-class-index 0
+python -m finetune_detr validate-data --coco-path data/custom --num-classes 1
+```
+
+The converted dataset has this structure:
+
+```text
+data/custom/
+├ annotations/
+│  ├ custom_train.json
+│  └ custom_val.json
+├ train2017/
+└ val2017/
+```
+
+If the dataset is already in this COCO format, skip `convert`. Validation checks images, image dimensions, category IDs, annotation references, and bounding boxes.
+
+### 3. Prepare pretrained weights
+
+```bash
+python -m finetune_detr prepare-checkpoint \
+  --output .cache/detr-r50_no-class-head.pth
+```
+
+This removes the pretrained classification head so DETR can learn the custom categories.
+
+### 4. Fine-tune and evaluate
+
+```bash
+python -m finetune_detr train --config configs/detr_balloon.json
+python -m finetune_detr evaluate \
+  --config configs/detr_balloon.json \
+  --checkpoint outputs/detr/checkpoint.pth
+```
+
+The example config selects `cuda`. For CPU training, append `--device cpu` to both commands. Use `--dry-run` with `train` or `evaluate` to inspect the resolved upstream arguments without running training.
+
+The output directory contains:
+
+- `config.json`: the fully resolved configuration used for the run;
+- `checkpoint.pth`: the latest model, optimizer, scheduler, and epoch state;
+- `log.txt`: training and validation metrics;
+- `eval.pth` and `eval/`: COCO evaluation artifacts.
+
+## Category indexing
+
+Category indexing must match `num_classes`.
+
+| Backend | Category IDs | `num_classes` |
+| --- | --- | --- |
+| DETR, zero-based | `0` for one class | `1` |
+| DETR, one-based | `1` for one class | `2`; ID `0` is a dummy class |
+| Detectron2 | Contiguous IDs starting at `1` | Number of object classes |
+
+DETR reserves a separate `no-object` class. It is not included in the values above. Training and validation category IDs and names must match exactly.
+
+## Configuration
+
+JSON configs are in `configs/`. Relative paths are resolved from the config file, not from the shell's working directory. Unknown keys, invalid value types, inconsistent resize settings, and incompatible attention dimensions are rejected before training.
+
+Common CLI overrides include:
+
+```bash
+python -m finetune_detr train \
+  --config configs/detr_balloon.json \
+  --coco-path /absolute/path/to/custom \
+  --output-dir /absolute/path/to/output \
+  --source-dir /absolute/path/to/detr \
+  --device cpu \
+  --epochs 10 \
+  --num-classes 1
+```
+
+For multiple categories, pass a comma-separated list to `convert`, such as `--categories balloon,person`, and set `num_classes` from the highest category ID plus one for DETR.
+
+## Detectron2 wrapper
+
+The optional Detectron2 backend supports bounding-box detection, not segmentation. Install its pinned Python dependencies and source tree:
+
+```bash
+python -m pip install -e '.[train,detectron2]'
+python -m finetune_detr bootstrap \
+  --workspace .cache \
+  --source detr-upstream \
+  --source detectron2
+python -m pip install --no-deps -e .cache/detectron2
+```
+
+The optional extra uses headless OpenCV, so no system `libGL` installation is needed. The runner also provides the legacy Pillow constant aliases required by the pinned Detectron2 source.
+
+Convert the pretrained weights, then train and evaluate:
+
+```bash
+python -m finetune_detr prepare-detectron2-checkpoint \
+  --source-dir .cache/detr-upstream \
+  --output .cache/converted_model.pth
+python -m finetune_detr train-detectron2 --config configs/detectron2_balloon.json
+python -m finetune_detr evaluate-detectron2 \
+  --config configs/detectron2_balloon.json \
+  --checkpoint outputs/detectron2/model_final.pth
+```
+
+Detectron2 requires contiguous one-based category IDs. When converting a dataset for this backend, use `--first-class-index 1`; `num_classes` is the number of object classes. Its evaluation command writes `metrics.json` in the output directory. Building Detectron2 requires a compatible C++ toolchain. The CI smoke test covers the direct DETR backend, not the optional Detectron2 runtime.
+
+## Colab notebooks
+
+The notebooks are thin demos of the same CLI and contain no saved outputs.
+
+- [Fine-tune DETR](https://colab.research.google.com/github/woctezuma/finetune-detr/blob/master/finetune_detr.ipynb)
+- [Fine-tune DETR with Detectron2](https://colab.research.google.com/github/woctezuma/finetune-detr/blob/master/finetune_detectron2.ipynb)
+
+Set the environment variables shown in the notebooks to override repository, dataset, source, checkpoint, output, and device paths.
+
+## Verification
+
+Run the lightweight tests:
+
+```bash
+python -m unittest discover -s tests -t . -v
+```
+
+After installing the training dependencies and bootstrapping DETR, run the real CPU smoke test:
+
+```bash
+DETR_RUN_TRAINING_SMOKE=1 \
+DETR_TEST_SOURCE=.cache/detr \
+python -m unittest tests.test_training_smoke -v
+```
+
+The smoke test generates two training images and one validation image, performs one optimizer step, saves and loads a checkpoint, and runs COCO evaluation. The [CI workflow](.github/workflows/ci.yml) runs this test on Python 3.11 with pinned CPU PyTorch wheels and pinned GitHub Actions revisions.
 
 ## Metrics
 
-Typical metrics to monitor, partially shown in [this notebook][metrics-notebook], include:
--   the Average Precision (AP), which is [the primary challenge metric](https://cocodataset.org/#detection-eval) for the COCO dataset,
--   losses (total loss, classification loss, l1 bbox distance loss, GIoU loss),
--   errors (cardinality error, class error).
+Monitor:
 
-As mentioned in [the paper](https://arxiv.org/abs/2005.12872), there are 3 components to the matching cost and to the total loss:
--   classification loss,
-```python
-def loss_labels(self, outputs, targets, indices, num_boxes, log=True):
-    """Classification loss (NLL)
-    targets dicts must contain the key "labels" containing a tensor of dim [nb_target_boxes]
-    """
-    [...]
-    loss_ce = F.cross_entropy(src_logits.transpose(1, 2), target_classes, self.empty_weight)
-    losses = {'loss_ce': loss_ce}
-```
--   l1 bounding box distance loss,
-```python
-def loss_boxes(self, outputs, targets, indices, num_boxes):
-    """Compute the losses related to the bounding boxes, the L1 regression loss and the GIoU loss
-       targets dicts must contain the key "boxes" containing a tensor of dim [nb_target_boxes, 4]
-       The target boxes are expected in format (center_x, center_y, w, h),normalized by the image
-       size.
-    """
-    [...]
-    loss_bbox = F.l1_loss(src_boxes, target_boxes, reduction='none')
-    losses['loss_bbox'] = loss_bbox.sum() / num_boxes
-```
--   [Generalized Intersection over Union (GIoU)](https://giou.stanford.edu/) loss, which is scale-invariant.
-```python
-    loss_giou = 1 - torch.diag(box_ops.generalized_box_iou(
-        box_ops.box_cxcywh_to_xyxy(src_boxes),
-        box_ops.box_cxcywh_to_xyxy(target_boxes)))
-    losses['loss_giou'] = loss_giou.sum() / num_boxes
-```
+- bounding-box Average Precision and Recall from COCO evaluation;
+- total, classification, L1 bounding-box, and GIoU losses;
+- class error and cardinality error.
 
-Moreover, there are two errors:
--   cardinality error,
-```python
-def loss_cardinality(self, outputs, targets, indices, num_boxes):
-    """ Compute the cardinality error, ie the absolute error in the number of predicted non-empty
-    boxes. This is not really a loss, it is intended for logging purposes only. It doesn't
-    propagate gradients
-    """
-    [...]
-    # Count the number of predictions that are NOT "no-object" (which is the last class)
-    card_pred = (pred_logits.argmax(-1) != pred_logits.shape[-1] - 1).sum(1)
-    card_err = F.l1_loss(card_pred.float(), tgt_lengths.float())
-    losses = {'cardinality_error': card_err}
-```
--   [class error](https://github.com/facebookresearch/detr/blob/5e66b4cd15b2b182da347103dd16578d28b49d69/models/detr.py#L126),
-```python
-    # TODO this should probably be a separate loss, not hacked in this one here
-    losses['class_error'] = 100 - accuracy(src_logits[idx], target_classes_o)[0]
-```
-where [`accuracy`](https://github.com/facebookresearch/detr/blob/5e66b4cd15b2b182da347103dd16578d28b49d69/util/misc.py#L432) is:
-```python
-def accuracy(output, target, topk=(1,)):
-    """Computes the precision@k for the specified values of k"""
-```
+Compare metrics only when the dataset split, model configuration, checkpoint, and software stack are equivalent. A fixed seed improves repeatability on the same stack but does not guarantee bitwise identical results across hardware.
 
-## Results
+## Historical results
 
-You should obtain acceptable results with 10 epochs, which require a few minutes of fine-tuning.
+The original notebook reported acceptable balloon results after 10 epochs and also published a 300-epoch run. Those artifacts were produced with the former unpinned environment, so they are historical references rather than baselines for the pinned configuration:
 
-Out of curiosity, I have over-finetuned the model for 300 epochs (close to 3 hours).
-Here are:
--   the last [checkpoint][checkpoint-300-epochs] (~ 500 MB),
--   the [log file][log-300-epochs].
-
-All of the validation results are shown in [`view_balloon_validation.ipynb`][view-validation-notebook].
-[![Open In Colab][colab-badge]][view-validation-notebook]
+- [300-epoch checkpoint](https://drive.google.com/file/d/1BCtf4FxHl7F9ZJjxJ_lXymg_DAOxsMJQ/view?usp=sharing)
+- [300-epoch log](https://drive.google.com/file/d/13wkKqRikEwjrDARaLg88qt7uJsk_cZzQ/view?usp=sharing)
 
 ## References
 
--   Official repositories:
-    - Facebook's [DETR](https://github.com/facebookresearch/detr) (and [the paper](https://arxiv.org/abs/2005.12872))
-    - Facebook's [detectron2 wrapper for DETR](https://github.com/facebookresearch/detr/tree/master/d2) ; caveat: this wrapper only supports box detection
-    - [DETR checkpoints](https://github.com/facebookresearch/detr#model-zoo): remove the classification head, then fine-tune
--   My forks:
-    - My [fork](https://github.com/woctezuma/detr/tree/finetune) of DETR to fine-tune on a dataset with a single class
-    - My [fork](https://github.com/woctezuma/VIA2COCO/tree/fixes) of VIA2COCO to convert annotations from VIA format to COCO format
--   Official notebooks:
-    - An [official notebook][detr_attention-notebook] showcasing DETR
-    - An [official notebook][pycocoDemo-notebook] showcasing the COCO API
-    - An [official notebook][detectron2-notebook] showcasing the detectron2 wrapper for DETR
--   Tutorials:
-    - A [Github issue](https://github.com/facebookresearch/detr/issues/9) discussing the fine-tuning of DETR
-    - A [Github Gist](https://gist.github.com/woctezuma/e9f8f9fe1737987351582e9441c46b5d) explaining how to fine-tune DETR
-    - A [Github issue](https://github.com/facebookresearch/detr/issues/9#issuecomment-636391562) explaining how to load a fine-tuned DETR
--   Datasets:
-    - A [blog post](https://engineering.matterport.com/splash-of-color-instance-segmentation-with-mask-r-cnn-and-tensorflow-7c761e238b46) about another approach (Mask R-CNN) and the [`balloon`](https://github.com/matterport/Mask_RCNN/tree/master/samples/balloon) dataset
-    - A [notebook][nucleus-notebook] about the [`nucleus`](https://github.com/matterport/Mask_RCNN/tree/master/samples/nucleus) dataset
+- [DETR paper](https://arxiv.org/abs/2005.12872) and [model zoo](https://github.com/facebookresearch/detr#model-zoo)
+- [DETR Detectron2 wrapper](https://github.com/facebookresearch/detr/tree/main/d2)
+- [Balloon dataset](https://github.com/matterport/Mask_RCNN/tree/master/samples/balloon)
+- [COCO dataset format](https://cocodataset.org/#format-data)
+- [VIA2COCO](https://github.com/woctezuma/VIA2COCO), whose conversion workflow is implemented locally and deterministically in this project
 
-<!-- Definitions -->
+## License
 
-[pretrained-detr-image]: <https://github.com/woctezuma/finetune-detr/wiki/img/pretrained_detr.jpg>
-[training-loss-image]: <https://github.com/woctezuma/finetune-detr/wiki/img/loss_finetuning_detectron2.jpg>
-[finetuned-detr-image]: <https://github.com/woctezuma/finetune-detr/wiki/img/finetuned_detr.jpg>
-
-[finetune_detr-notebook]: <https://colab.research.google.com/github/woctezuma/finetune-detr/blob/master/finetune_detr.ipynb>
-[finetune_detectron2-notebook]: <https://colab.research.google.com/github/woctezuma/finetune-detr/blob/master/finetune_detectron2.ipynb>
-[view-validation-notebook]: <https://colab.research.google.com/github/woctezuma/finetune-detr/blob/view-validation/view_balloon_validation.ipynb>
-
-[checkpoint-300-epochs]: <https://drive.google.com/file/d/1BCtf4FxHl7F9ZJjxJ_lXymg_DAOxsMJQ/view?usp=sharing>
-[log-300-epochs]: <https://drive.google.com/file/d/13wkKqRikEwjrDARaLg88qt7uJsk_cZzQ/view?usp=sharing>
-
-[metrics-notebook]: <https://colab.research.google.com/github/lessw2020/Thunder-Detr/blob/master/View_your_training_results.ipynb>
-
-[colab-badge]: <https://colab.research.google.com/assets/colab-badge.svg>
-
-[detr_attention-notebook]: <https://colab.research.google.com/github/facebookresearch/detr/blob/colab/notebooks/detr_attention.ipynb>
-[pycocoDemo-notebook]: <https://colab.research.google.com/github/cocodataset/cocoapi/blob/master/PythonAPI/pycocoDemo.ipynb>
-[detectron2-notebook]: <https://colab.research.google.com/drive/16jcaJoc6bCFAQ96jDe2HwtXj7BMD_-m5>
-
-[nucleus-notebook]: <https://colab.research.google.com/github/matterport/Mask_RCNN/blob/master/samples/nucleus/inspect_nucleus_model.ipynb>
+MIT. See [LICENSE](LICENSE).
