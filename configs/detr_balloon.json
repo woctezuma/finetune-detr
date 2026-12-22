@@ -1,0 +1,13 @@
+{
+  "coco_path": "../data/custom",
+  "output_dir": "../outputs/detr",
+  "detr_source": "../.cache/detr",
+  "resume": "../.cache/detr-r50_no-class-head.pth",
+  "num_classes": 1,
+  "epochs": 10,
+  "batch_size": 2,
+  "num_workers": 2,
+  "device": "cuda",
+  "seed": 42,
+  "pretrained_backbone": false
+}
